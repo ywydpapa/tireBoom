@@ -107,7 +107,8 @@
           <h3>차량 및 규격 등록</h3>
           <label>차량 브랜드<input name="brand" type="text" maxlength="40" required placeholder="예: 현대자동차"></label>
           <label>차량 모델<input name="model" type="text" maxlength="60" required placeholder="예: 아반떼"></label>
-          <label>타이어 규격<input name="tire_size" type="text" maxlength="12" pattern="[0-9]{3}/[0-9]{2}[Rr][0-9]{2}" required placeholder="예: 205/55R16"></label>
+          <label>앞 타이어 규격<input name="tire_size" type="text" maxlength="12" pattern="[0-9]{3}/[0-9]{2}[Rr][0-9]{2}" required placeholder="예: 205/55R16"></label>
+          <label>뒤 타이어 규격 (다를 때만 입력)<input name="rear_tire_size" type="text" maxlength="12" pattern="[0-9]{3}/[0-9]{2}[Rr][0-9]{2}" placeholder="예: 255/40R18"></label>
           <button class="button button-dark" type="submit">차량 등록 <span aria-hidden="true">↗</span></button>
           <p class="message" id="vehicle-message" role="status"></p>
         </form>
@@ -165,7 +166,7 @@
     <section class="booking-section" id="booking" hidden>
       <div class="booking-copy"><p class="eyebrow">BOOK YOUR VISIT</p><h2>장착 예약하기</h2><p id="booking-summary"></p><span class="booking-mark">TB</span></div>
       <form class="booking-form" id="booking-form">
-        <input type="hidden" id="booking-shop-id"><input type="hidden" id="booking-tire-name"><input type="hidden" id="booking-tire-size">
+        <input type="hidden" id="booking-shop-id"><input type="hidden" id="booking-tire-name"><input type="hidden" id="booking-tire-size"><input type="hidden" id="booking-rear-tire-size">
         <label>이름<input id="booking-name" type="text" minlength="2" maxlength="30" autocomplete="name" required placeholder="예약자 이름"></label>
         <label>휴대폰 번호<input id="booking-phone" type="tel" autocomplete="tel" required placeholder="010-1234-5678"></label>
         <label>희망 방문일<input id="booking-date" type="date" required></label>

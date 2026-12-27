@@ -27,7 +27,12 @@ brandSelect.addEventListener("change", async () => {
   await loadModels(brandSelect.value);
 });
 
-async function loadModels(brand, selectedModel = "", selectedSize = "") {
+function formatTireSizeLabel(frontSize, rearSize) {
+  if (!rearSize || frontSize === rearSize) return frontSize;
+  return `앞 ${frontSize} · 뒤 ${rearSize}`;
+}
+
+async function loadModels(brand, selectedModel = "", selectedSize = "", selectedRearSize = "") {
   modelSelect.replaceChildren(new Option("모델 선택", ""));
   modelSelect.disabled = !brand;
   $("#size-note").textContent = "차량 모델을 선택하면 타이어 사이즈를 확인할 수 있어요.";
@@ -35,15 +40,24 @@ async function loadModels(brand, selectedModel = "", selectedSize = "") {
   try {
     const models = await requestJson(`/api/models?brand=${encodeURIComponent(brand)}`);
     for (const vehicle of models) {
-      const option = new Option(`${vehicle.model} · ${vehicle.tire_size}`, JSON.stringify([vehicle.model, vehicle.tire_size]));
+      const rearSize = vehicle.rear_tire_size || vehicle.tire_size;
+      const option = new Option(
+        `${vehicle.model} · ${formatTireSizeLabel(vehicle.tire_size, rearSize)}`,
+        JSON.stringify([vehicle.model, vehicle.tire_size, rearSize]),
+      );
       option.dataset.model = vehicle.model;
       option.dataset.tireSize = vehicle.tire_size;
+      option.dataset.rearTireSize = rearSize;
       modelSelect.add(option);
     }
     modelSelect.disabled = false;
     if (selectedModel && selectedSize) {
+      const targetRearSize = selectedRearSize || selectedSize;
       const selected = [...modelSelect.options].find(
-        (option) => option.dataset.model === selectedModel && option.dataset.tireSize === selectedSize,
+        (option) =>
+          option.dataset.model === selectedModel
+          && option.dataset.tireSize === selectedSize
+          && option.dataset.rearTireSize === targetRearSize,
       );
       if (selected) modelSelect.value = selected.value;
       modelSelect.dispatchEvent(new Event("change"));
@@ -56,7 +70,7 @@ async function loadModels(brand, selectedModel = "", selectedSize = "") {
 modelSelect.addEventListener("change", () => {
   const option = modelSelect.selectedOptions[0];
   $("#size-note").textContent = option?.dataset.tireSize
-    ? `권장 타이어 사이즈: ${option.dataset.tireSize}`
+    ? `권장 타이어 사이즈: ${formatTireSizeLabel(option.dataset.tireSize, option.dataset.rearTireSize)}`
     : "차량 모델을 선택하면 타이어 사이즈를 확인할 수 있어요.";
 });
 
@@ -71,6 +85,7 @@ $("#search-form").addEventListener("submit", async (event) => {
     brand: brandSelect.value,
     model: modelSelect.selectedOptions[0].dataset.model,
     tire_size: modelSelect.selectedOptions[0].dataset.tireSize,
+    rear_tire_size: modelSelect.selectedOptions[0].dataset.rearTireSize,
     region: regionSelect.value,
     front_count: frontCount.value,
     rear_count: rearCount.value,
@@ -117,7 +132,7 @@ function renderOffers(offers) {
     title.textContent = offer.tire_name;
     const size = document.createElement("p");
     size.className = "tire-size";
-    size.textContent = `${offer.tire_size} · 앞 ${offer.front_count}개 / 뒤 ${offer.rear_count}개`;
+    size.textContent = `${formatTireSizeLabel(offer.tire_size, offer.rear_tire_size)} · 앞 ${offer.front_count}개 / 뒤 ${offer.rear_count}개`;
     const price = document.createElement("div");
     price.className = "offer-price";
     price.textContent = `${offer.total_price.toLocaleString("ko-KR")}원`;
@@ -149,7 +164,8 @@ function openBooking(offer) {
   $("#booking-shop-id").value = offer.shop_id;
   $("#booking-tire-name").value = `${offer.tire_brand} ${offer.tire_name}`;
   $("#booking-tire-size").value = offer.tire_size;
-  $("#booking-summary").textContent = `${brandSelect.value} ${modelSelect.selectedOptions[0].dataset.model} · ${offer.shop_name} · ${offer.tire_brand} ${offer.tire_name} · ${offer.total_price.toLocaleString("ko-KR")}원`;
+  $("#booking-rear-tire-size").value = offer.rear_tire_size || offer.tire_size;
+  $("#booking-summary").textContent = `${brandSelect.value} ${modelSelect.selectedOptions[0].dataset.model} · ${offer.shop_name} · ${offer.tire_brand} ${offer.tire_name} (${formatTireSizeLabel(offer.tire_size, offer.rear_tire_size)}) · ${offer.total_price.toLocaleString("ko-KR")}원`;
   const today = new Date();
   const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   $("#booking-date").min = localToday;
@@ -172,6 +188,7 @@ $("#booking-form").addEventListener("submit", async (event) => {
     model: modelSelect.selectedOptions[0].dataset.model,
     tire_name: $("#booking-tire-name").value,
     tire_size: $("#booking-tire-size").value,
+    rear_tire_size: $("#booking-rear-tire-size").value,
     front_count: selectedOffer.front_count,
     rear_count: selectedOffer.rear_count,
     appointment_date: $("#booking-date").value,
@@ -377,6 +394,7 @@ $("#vehicle-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const values = Object.fromEntries(new FormData(form).entries());
+  if (!values.rear_tire_size?.trim()) delete values.rear_tire_size;
   $("#vehicle-message").textContent = "";
   try {
     const vehicle = await requestJson("/api/vehicles", {
@@ -385,10 +403,10 @@ $("#vehicle-form").addEventListener("submit", async (event) => {
       body: JSON.stringify(values),
     });
     await loadBrands(vehicle.brand);
-    await loadModels(vehicle.brand, vehicle.model, vehicle.tire_size);
+    await loadModels(vehicle.brand, vehicle.model, vehicle.tire_size, vehicle.rear_tire_size);
     form.reset();
     $("#vehicle-message").style.color = "#62772f";
-    $("#vehicle-message").textContent = `${vehicle.brand} ${vehicle.model} · ${vehicle.tire_size} 규격을 검색 카탈로그에 등록했어요.`;
+    $("#vehicle-message").textContent = `${vehicle.brand} ${vehicle.model} · ${formatTireSizeLabel(vehicle.tire_size, vehicle.rear_tire_size)} 규격을 검색 카탈로그에 등록했어요.`;
   } catch (error) {
     $("#vehicle-message").style.color = "";
     $("#vehicle-message").textContent = error.message;

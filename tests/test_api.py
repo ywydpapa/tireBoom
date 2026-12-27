@@ -66,8 +66,56 @@ class TireBoomApiTests(unittest.TestCase):
         saved = self.client.post("/api/vehicles", json=vehicle)
         self.assertEqual(saved.status_code, 201)
         self.assertEqual(saved.json()["tire_size"], "225/45R18")
+        self.assertEqual(saved.json()["rear_tire_size"], "225/45R18")
         duplicate = self.client.post("/api/vehicles", json=vehicle)
         self.assertEqual(duplicate.status_code, 409)
+
+        staggered_vehicle = {
+            "brand": "BMW",
+            "model": "3시리즈",
+            "tire_size": "225/45R18",
+            "rear_tire_size": " 255/40r18 ",
+        }
+        staggered_saved = self.client.post("/api/vehicles", json=staggered_vehicle)
+        self.assertEqual(staggered_saved.status_code, 201)
+        self.assertEqual(staggered_saved.json()["tire_size"], "225/45R18")
+        self.assertEqual(staggered_saved.json()["rear_tire_size"], "255/40R18")
+
+        staggered_offers = self.client.get(
+            "/api/tires",
+            params={
+                "brand": "BMW",
+                "model": "3시리즈",
+                "tire_size": "225/45R18",
+                "rear_tire_size": "255/40R18",
+                "region": "서울",
+            },
+        )
+        self.assertEqual(staggered_offers.status_code, 200)
+        self.assertTrue(
+            all(
+                offer["tire_size"] == "225/45R18" and offer["rear_tire_size"] == "255/40R18"
+                for offer in staggered_offers.json()
+            )
+        )
+        staggered_offer = staggered_offers.json()[0]
+        staggered_reservation = self.client.post(
+            "/api/reservations",
+            json={
+                "customer_name": "김철수",
+                "phone": "010-9876-5432",
+                "shop_id": staggered_offer["shop_id"],
+                "brand": "BMW",
+                "model": "3시리즈",
+                "tire_name": f"{staggered_offer['tire_brand']} {staggered_offer['tire_name']}",
+                "tire_size": "225/45R18",
+                "rear_tire_size": "255/40R18",
+                "front_count": 2,
+                "rear_count": 2,
+                "appointment_date": date.today().isoformat(),
+            },
+        )
+        self.assertEqual(staggered_reservation.status_code, 201)
 
         product = {"brand": "테스트 브랜드", "name": "관리자 전용 상품", "unit_price": 99000}
         registered_product = self.client.post("/api/tire-products", json=product)

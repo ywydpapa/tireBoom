@@ -134,8 +134,9 @@ def initialize_database() -> None:
                 brand TEXT NOT NULL,
                 model TEXT NOT NULL,
                 tire_size TEXT NOT NULL,
+                rear_tire_size TEXT NOT NULL DEFAULT '',
                 created_by INTEGER REFERENCES users(id),
-                UNIQUE(brand, model, tire_size)
+                UNIQUE(brand, model, tire_size, rear_tire_size)
             );
             CREATE TABLE IF NOT EXISTS shops (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -154,6 +155,7 @@ def initialize_database() -> None:
                 model TEXT NOT NULL,
                 tire_name TEXT NOT NULL,
                 tire_size TEXT NOT NULL,
+                rear_tire_size TEXT NOT NULL DEFAULT '',
                 front_count INTEGER NOT NULL,
                 rear_count INTEGER NOT NULL,
                 appointment_date TEXT NOT NULL,
@@ -178,30 +180,44 @@ def initialize_database() -> None:
             if index["unique"]:
                 columns = connection.execute(f"PRAGMA index_info('{index['name']}')").fetchall()
                 unique_vehicle_keys.append(tuple(column["name"] for column in columns))
-        if ("brand", "model") in unique_vehicle_keys:
+        if ("brand", "model") in unique_vehicle_keys or ("brand", "model", "tire_size") in unique_vehicle_keys:
+            vehicle_columns = {row["name"] for row in connection.execute("PRAGMA table_info(vehicles)")}
+            rear_select = "CASE WHEN rear_tire_size IS NULL OR rear_tire_size = '' THEN tire_size ELSE rear_tire_size END" if "rear_tire_size" in vehicle_columns else "tire_size"
             connection.executescript(
-                """
+                f"""
                 ALTER TABLE vehicles RENAME TO vehicles_legacy;
                 CREATE TABLE vehicles (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     brand TEXT NOT NULL,
                     model TEXT NOT NULL,
                     tire_size TEXT NOT NULL,
+                    rear_tire_size TEXT NOT NULL DEFAULT '',
                     created_by INTEGER REFERENCES users(id),
-                    UNIQUE(brand, model, tire_size)
+                    UNIQUE(brand, model, tire_size, rear_tire_size)
                 );
-                INSERT OR IGNORE INTO vehicles (brand, model, tire_size)
-                    SELECT brand, model, tire_size FROM vehicles_legacy;
+                INSERT OR IGNORE INTO vehicles (brand, model, tire_size, rear_tire_size)
+                    SELECT brand, model, tire_size, {rear_select} FROM vehicles_legacy;
                 DROP TABLE vehicles_legacy;
                 """
             )
         vehicle_columns = {row["name"] for row in connection.execute("PRAGMA table_info(vehicles)")}
         if "created_by" not in vehicle_columns:
             connection.execute("ALTER TABLE vehicles ADD COLUMN created_by INTEGER REFERENCES users(id)")
+        if "rear_tire_size" not in vehicle_columns:
+            connection.execute("ALTER TABLE vehicles ADD COLUMN rear_tire_size TEXT NOT NULL DEFAULT ''")
+        connection.execute(
+            "UPDATE vehicles SET rear_tire_size = tire_size WHERE rear_tire_size IS NULL OR rear_tire_size = ''"
+        )
+        reservation_columns = {row["name"] for row in connection.execute("PRAGMA table_info(reservations)")}
+        if "rear_tire_size" not in reservation_columns:
+            connection.execute("ALTER TABLE reservations ADD COLUMN rear_tire_size TEXT NOT NULL DEFAULT ''")
+        connection.execute(
+            "UPDATE reservations SET rear_tire_size = tire_size WHERE rear_tire_size IS NULL OR rear_tire_size = ''"
+        )
         if connection.execute("SELECT COUNT(*) FROM vehicles").fetchone()[0] == 0:
             connection.executemany(
-                "INSERT INTO vehicles (brand, model, tire_size) VALUES (?, ?, ?)",
-                VEHICLES,
+                "INSERT INTO vehicles (brand, model, tire_size, rear_tire_size) VALUES (?, ?, ?, ?)",
+                [(brand, model, size, size) for brand, model, size in VEHICLES],
             )
         if connection.execute("SELECT COUNT(*) FROM tire_products").fetchone()[0] == 0:
             connection.executemany(
@@ -316,10 +332,18 @@ class LoginRequest(BaseModel):
         return normalized
 
 
+def normalize_tire_size_text(value: str) -> str:
+    normalized = value.strip().upper().replace(" ", "")
+    if not TIRE_SIZE_PATTERN.fullmatch(normalized):
+        raise ValueError("타이어 규격은 205/55R16 형식으로 입력해 주세요.")
+    return normalized
+
+
 class VehicleRegistration(BaseModel):
     brand: str = Field(min_length=1, max_length=40)
     model: str = Field(min_length=1, max_length=60)
     tire_size: str = Field(min_length=7, max_length=12)
+    rear_tire_size: str | None = Field(default=None, max_length=12)
 
     @field_validator("brand", "model")
     @classmethod
@@ -332,10 +356,14 @@ class VehicleRegistration(BaseModel):
     @field_validator("tire_size")
     @classmethod
     def normalize_tire_size(cls, value: str) -> str:
-        normalized = value.strip().upper().replace(" ", "")
-        if not TIRE_SIZE_PATTERN.fullmatch(normalized):
-            raise ValueError("타이어 규격은 205/55R16 형식으로 입력해 주세요.")
-        return normalized
+        return normalize_tire_size_text(value)
+
+    @field_validator("rear_tire_size")
+    @classmethod
+    def normalize_rear_tire_size(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        return normalize_tire_size_text(value)
 
 
 class TireProductRegistration(BaseModel):
@@ -360,6 +388,7 @@ class ReservationRequest(BaseModel):
     model: str = Field(min_length=1, max_length=40)
     tire_name: str = Field(min_length=1, max_length=80)
     tire_size: str = Field(min_length=1, max_length=20)
+    rear_tire_size: str | None = Field(default=None, max_length=20)
     front_count: int = Field(ge=0, le=2)
     rear_count: int = Field(ge=0, le=2)
     appointment_date: date
@@ -476,7 +505,8 @@ def list_brands():
 def list_models(brand: Annotated[str, Query(min_length=1, max_length=40)]):
     with connect_db() as connection:
         rows = connection.execute(
-            "SELECT model, tire_size FROM vehicles WHERE brand = ? ORDER BY model, tire_size", (brand,)
+            "SELECT model, tire_size, rear_tire_size FROM vehicles WHERE brand = ? ORDER BY model, tire_size, rear_tire_size",
+            (brand,),
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -484,18 +514,25 @@ def list_models(brand: Annotated[str, Query(min_length=1, max_length=40)]):
 @app.post("/api/vehicles", status_code=201)
 def register_vehicle(vehicle: VehicleRegistration, request: Request):
     user = require_admin_user(request)
+    rear_size = vehicle.rear_tire_size or vehicle.tire_size
     with connect_db() as connection:
         try:
             cursor = connection.execute(
                 """
-                INSERT INTO vehicles (brand, model, tire_size, created_by)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO vehicles (brand, model, tire_size, rear_tire_size, created_by)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (vehicle.brand, vehicle.model, vehicle.tire_size, user["id"]),
+                (vehicle.brand, vehicle.model, vehicle.tire_size, rear_size, user["id"]),
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(status_code=409, detail="이 차량과 타이어 규격은 이미 등록되어 있습니다.") from exc
-    return {"id": cursor.lastrowid, **vehicle.model_dump()}
+    return {
+        "id": cursor.lastrowid,
+        "brand": vehicle.brand,
+        "model": vehicle.model,
+        "tire_size": vehicle.tire_size,
+        "rear_tire_size": rear_size,
+    }
 
 
 @app.post("/api/tire-products", status_code=201)
@@ -523,19 +560,25 @@ def search_tires(
     front_count: Annotated[int, Query(ge=0, le=2)] = 2,
     rear_count: Annotated[int, Query(ge=0, le=2)] = 2,
     tire_size: Annotated[str | None, Query(min_length=7, max_length=12)] = None,
+    rear_tire_size: Annotated[str | None, Query(min_length=7, max_length=12)] = None,
 ):
     if front_count + rear_count == 0:
         raise HTTPException(status_code=422, detail="교체할 타이어 수량을 선택해 주세요.")
     with connect_db() as connection:
         if tire_size is None:
             vehicle = connection.execute(
-                "SELECT tire_size FROM vehicles WHERE brand = ? AND model = ? ORDER BY tire_size LIMIT 1",
+                "SELECT tire_size, rear_tire_size FROM vehicles WHERE brand = ? AND model = ? ORDER BY tire_size, rear_tire_size LIMIT 1",
                 (brand, model),
+            ).fetchone()
+        elif rear_tire_size is None:
+            vehicle = connection.execute(
+                "SELECT tire_size, rear_tire_size FROM vehicles WHERE brand = ? AND model = ? AND tire_size = ? ORDER BY rear_tire_size LIMIT 1",
+                (brand, model, tire_size.upper()),
             ).fetchone()
         else:
             vehicle = connection.execute(
-                "SELECT tire_size FROM vehicles WHERE brand = ? AND model = ? AND tire_size = ?",
-                (brand, model, tire_size.upper()),
+                "SELECT tire_size, rear_tire_size FROM vehicles WHERE brand = ? AND model = ? AND tire_size = ? AND rear_tire_size = ?",
+                (brand, model, tire_size.upper(), rear_tire_size.upper()),
             ).fetchone()
         if vehicle is None:
             raise HTTPException(status_code=404, detail="등록된 차량 정보를 찾을 수 없습니다.")
@@ -561,6 +604,7 @@ def search_tires(
                     "tire_brand": product["brand"],
                     "tire_name": product["name"],
                     "tire_size": vehicle["tire_size"],
+                    "rear_tire_size": vehicle["rear_tire_size"],
                     "front_count": front_count,
                     "rear_count": rear_count,
                     "total_price": unit_price * (front_count + rear_count),
@@ -580,26 +624,28 @@ def create_reservation(reservation: ReservationRequest):
         raise HTTPException(status_code=422, detail="오늘 이후 날짜를 선택해 주세요.")
     if reservation.front_count + reservation.rear_count == 0:
         raise HTTPException(status_code=422, detail="교체할 타이어 수량을 선택해 주세요.")
+    rear_size = (reservation.rear_tire_size or reservation.tire_size).strip().upper()
+    front_size = reservation.tire_size.strip().upper()
     with connect_db() as connection:
         shop = connection.execute("SELECT id FROM shops WHERE id = ?", (reservation.shop_id,)).fetchone()
         vehicle = connection.execute(
-            "SELECT tire_size FROM vehicles WHERE brand = ? AND model = ?",
-            (reservation.brand, reservation.model),
+            "SELECT tire_size, rear_tire_size FROM vehicles WHERE brand = ? AND model = ? AND tire_size = ? AND rear_tire_size = ?",
+            (reservation.brand, reservation.model, front_size, rear_size),
         ).fetchone()
         tire = connection.execute(
             "SELECT unit_price FROM tire_products WHERE brand || ' ' || name = ?",
             (reservation.tire_name,),
         ).fetchone()
-        if shop is None or vehicle is None or vehicle["tire_size"] != reservation.tire_size or tire is None:
+        if shop is None or vehicle is None or tire is None:
             raise HTTPException(status_code=422, detail="매장 또는 차량 정보를 다시 확인해 주세요.")
         total_price = (tire["unit_price"] + (shop["id"] % 3) * 3000) * (reservation.front_count + reservation.rear_count)
         reservation_id = str(uuid4())
         connection.execute(
             """
             INSERT INTO reservations
-                (id, customer_name, phone, shop_id, brand, model, tire_name, tire_size,
+                (id, customer_name, phone, shop_id, brand, model, tire_name, tire_size, rear_tire_size,
                  front_count, rear_count, appointment_date, total_price)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 reservation_id,
@@ -609,7 +655,8 @@ def create_reservation(reservation: ReservationRequest):
                 reservation.brand,
                 reservation.model,
                 reservation.tire_name,
-                reservation.tire_size,
+                front_size,
+                rear_size,
                 reservation.front_count,
                 reservation.rear_count,
                 reservation.appointment_date.isoformat(),
