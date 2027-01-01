@@ -90,6 +90,7 @@ button { cursor: pointer; }
 .form-heading small { margin-top: 4px; color: var(--muted); font-size: 10px; }
 .form-grid { display: grid; gap: 13px; }
 .vehicle-grid { grid-template-columns: repeat(3, 1fr); margin: 21px 0 26px; }
+.size-grid { grid-template-columns: 1fr 1fr; margin: 16px 0 0; }
 .quantity-grid { grid-template-columns: 1fr 1fr auto; margin: 16px 0 7px; }
 label { display: block; color: #6c776f; font-size: 10px; font-weight: 600; }
 select, input:not([type="checkbox"]):not([type="file"]) { width: 100%; height: 43px; margin-top: 7px; padding: 0 12px; outline: 0; border: 1px solid #e4e7de; border-radius: 5px; color: var(--ink); background-color: white; font-size: 11px; }
@@ -104,6 +105,19 @@ select:disabled { color: #a6aea5; background: #f7f8f3; }
 .catalog-form h3 { grid-column: 1 / -1; margin: 0; font-size: 15px; }
 .catalog-form .button { min-height: 43px; margin-top: 7px; }
 .catalog-form .message { grid-column: 1 / -1; margin: 0; }
+.shop-form-header { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; }
+.shop-form-header h3 { grid-column: auto; }
+.shop-address-field, .shop-submit-button { grid-column: 1 / -1; }
+.price-set4-field, .price-submit-button { grid-column: 1 / -1; }
+.shop-count { color: var(--muted); font-size: 11px; font-weight: 600; }
+.shop-list-panel { align-content: start; }
+.shop-list { grid-column: 1 / -1; display: grid; gap: 8px; max-height: 290px; overflow-y: auto; }
+.shop-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fbfcf8; }
+.shop-item-info { min-width: 0; }
+.shop-item-info strong { display: block; font-size: 12px; }
+.shop-item-info small { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shop-item-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.shop-delete-button { color: #b94a36; }
 .results-heading { margin: 47px 0 17px; display: flex; align-items: end; justify-content: space-between; }
 .results-heading .eyebrow { margin-bottom: 8px; }
 .results-heading h3 { margin: 0; font-size: 20px; letter-spacing: -.5px; }
@@ -173,6 +187,21 @@ select:disabled { color: #a6aea5; background: #f7f8f3; }
 .booking-form .button { grid-column: span 2; width: 100%; }
 .booking-form .message { grid-column: span 2; margin: 0; }
 .reservation-result { grid-column: span 2; display: flex; align-items: center; gap: 12px; color: var(--lime); font-size: 10px; }
+.reservation-meta { display: grid; gap: 4px; }
+.reservation-meta small { color: #d5dfd7; font-size: 10px; word-break: break-all; }
+.reservation-review-link { color: var(--lime); text-align: left; }
+.review-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
+.review-card { align-content: start; }
+.review-qr-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.review-card textarea { width: 100%; margin-top: 7px; padding: 10px 12px; outline: 0; border: 1px solid #e4e7de; border-radius: 5px; color: var(--ink); background: white; font: inherit; font-size: 11px; resize: vertical; }
+.review-card textarea:focus { border-color: #9cb44d !important; box-shadow: 0 0 0 3px #d3f36b33; }
+.review-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.review-item { padding: 18px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.review-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.review-item-head strong { font-size: 13px; }
+.review-stars { color: #d4942a; font-size: 12px; font-weight: 700; }
+.review-item-meta { margin: 0 0 10px; color: var(--muted); font-size: 10px; }
+.review-item-comment { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.6; }
 .footer { min-height: 105px; display: flex; align-items: center; gap: 22px; padding: 20px max(calc((100vw - 1180px) / 2), 5.5vw); color: #89958b; background: #eef0e9; font-size: 9px; }
 .footer-brand { color: var(--ink); }
 .footer p { margin-right: auto; }
@@ -222,7 +251,9 @@ select:disabled { color: #a6aea5; background: #f7f8f3; }
   .catalog-form { grid-template-columns: 1fr; padding: 16px; }
   .catalog-form h3, .catalog-form .message { grid-column: auto; }
   .catalog-form .button { width: 100%; }
+  .shop-form-header, .shop-address-field, .shop-submit-button, .shop-list, .price-set4-field, .price-submit-button { grid-column: auto; }
   .vehicle-grid { grid-template-columns: 1fr; gap: 8px; margin: 17px 0 22px; }
+  .size-grid { grid-template-columns: 1fr; gap: 8px; }
   .quantity-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
   .search-button { grid-column: span 2; width: 100%; margin-top: 5px; }
   .size-note { margin-left: 0; line-height: 1.6; }
@@ -230,7 +261,7 @@ select:disabled { color: #a6aea5; background: #f7f8f3; }
   .care-band { padding: 47px 18px; }
   .care-tools { grid-template-columns: 1fr; }
   .care-intro h2 { font-size: 27px; }
-  .qr-grid { grid-template-columns: 1fr; }
+  .qr-grid, .review-grid, .review-list { grid-template-columns: 1fr; }
   .qr-card { padding: 20px; }
   #qr-form { align-items: stretch; flex-direction: column; }
   #qr-form .button { width: 100%; }

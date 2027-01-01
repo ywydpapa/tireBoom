@@ -4,6 +4,8 @@ const modelSelect = $("#model-select");
 const regionSelect = $("#region-select");
 const frontCount = $("#front-count");
 const rearCount = $("#rear-count");
+const frontSizeSelect = $("#front-size-select");
+const rearSizeSelect = $("#rear-size-select");
 const authDialog = $("#auth-dialog");
 let selectedOffer = null;
 let cameraStream = null;
@@ -40,23 +42,25 @@ async function loadModels(brand, selectedModel = "", selectedSize = "", selected
   try {
     const models = await requestJson(`/api/models?brand=${encodeURIComponent(brand)}`);
     for (const vehicle of models) {
-      const rearSize = vehicle.rear_tire_size || vehicle.tire_size;
-      const option = new Option(
-        `${vehicle.model} · ${formatTireSizeLabel(vehicle.tire_size, rearSize)}`,
-        JSON.stringify([vehicle.model, vehicle.tire_size, rearSize]),
-      );
+      const frontSize = vehicle.tire_size || "";
+      const rearSize = vehicle.rear_tire_size || frontSize;
+      const label = frontSize
+        ? `${vehicle.model} · ${formatTireSizeLabel(frontSize, rearSize)}`
+        : vehicle.model;
+      const option = new Option(label, JSON.stringify([vehicle.model, frontSize, rearSize]));
       option.dataset.model = vehicle.model;
-      option.dataset.tireSize = vehicle.tire_size;
+      option.dataset.tireSize = frontSize;
       option.dataset.rearTireSize = rearSize;
       modelSelect.add(option);
     }
     modelSelect.disabled = false;
-    if (selectedModel && selectedSize) {
-      const targetRearSize = selectedRearSize || selectedSize;
+    if (selectedModel) {
+      const targetSize = selectedSize || "";
+      const targetRearSize = selectedRearSize || targetSize;
       const selected = [...modelSelect.options].find(
         (option) =>
           option.dataset.model === selectedModel
-          && option.dataset.tireSize === selectedSize
+          && option.dataset.tireSize === targetSize
           && option.dataset.rearTireSize === targetRearSize,
       );
       if (selected) modelSelect.value = selected.value;
@@ -69,9 +73,17 @@ async function loadModels(brand, selectedModel = "", selectedSize = "", selected
 
 modelSelect.addEventListener("change", () => {
   const option = modelSelect.selectedOptions[0];
-  $("#size-note").textContent = option?.dataset.tireSize
-    ? `권장 타이어 사이즈: ${formatTireSizeLabel(option.dataset.tireSize, option.dataset.rearTireSize)}`
-    : "차량 모델을 선택하면 타이어 사이즈를 확인할 수 있어요.";
+  if (option?.dataset.tireSize) {
+    frontSizeSelect.value = option.dataset.tireSize;
+    rearSizeSelect.value = option.dataset.rearTireSize || option.dataset.tireSize;
+    $("#size-note").textContent = `권장 타이어 사이즈: ${formatTireSizeLabel(option.dataset.tireSize, option.dataset.rearTireSize)}`;
+  } else if (option?.dataset.model) {
+    frontSizeSelect.value = "";
+    rearSizeSelect.value = "";
+    $("#size-note").textContent = "앞·뒤 타이어 사이즈를 직접 선택해 주세요.";
+  } else {
+    $("#size-note").textContent = "차량 모델을 선택하면 타이어 사이즈를 확인할 수 있어요.";
+  }
 });
 
 $("#search-form").addEventListener("submit", async (event) => {
@@ -81,11 +93,17 @@ $("#search-form").addEventListener("submit", async (event) => {
     $("#search-message").textContent = "교체할 타이어 수량을 하나 이상 선택해 주세요.";
     return;
   }
+  const frontSize = frontSizeSelect.value;
+  const rearSize = rearSizeSelect.value || frontSize;
+  if (!frontSize) {
+    $("#search-message").textContent = "타이어 사이즈를 선택해 주세요.";
+    return;
+  }
   const query = new URLSearchParams({
     brand: brandSelect.value,
     model: modelSelect.selectedOptions[0].dataset.model,
-    tire_size: modelSelect.selectedOptions[0].dataset.tireSize,
-    rear_tire_size: modelSelect.selectedOptions[0].dataset.rearTireSize,
+    tire_size: frontSize,
+    rear_tire_size: rearSize,
     region: regionSelect.value,
     front_count: frontCount.value,
     rear_count: rearCount.value,
@@ -112,7 +130,7 @@ function renderOffers(offers) {
   $("#results-heading").hidden = false;
   $("#results-count").textContent = `${offers.length}개 상품`;
   if (!offers.length) {
-    $("#search-message").textContent = "선택한 지역에 등록된 매장이 없습니다. 다른 지역을 선택해 주세요.";
+    $("#search-message").textContent = "선택한 지역에 등록된 매장 또는 타이어 상품이 없습니다. 관리자 메뉴에서 먼저 등록해 주세요.";
     return;
   }
   $("#search-message").textContent = "";
@@ -137,7 +155,7 @@ function renderOffers(offers) {
     price.className = "offer-price";
     price.textContent = `${offer.total_price.toLocaleString("ko-KR")}원`;
     const priceNote = document.createElement("small");
-    priceNote.textContent = "총 장착 예상가";
+    priceNote.textContent = offer.price_label || "총 장착 예상가";
     price.append(priceNote);
     const install = document.createElement("p");
     install.className = "install-note";
@@ -200,6 +218,8 @@ $("#booking-form").addEventListener("submit", async (event) => {
       body: JSON.stringify(formData),
     });
     $("#reservation-qr").src = reservation.qr_url;
+    $("#reservation-id-text").textContent = `예약번호: ${reservation.id}`;
+    $("#review-reservation-id").value = reservation.id;
     $("#reservation-result").hidden = false;
     $("#booking-message").style.color = "#d3f36b";
     $("#booking-message").textContent = `예약이 접수됐어요. 최종 예상가 ${reservation.total_price.toLocaleString("ko-KR")}원 · 방문 시 확인 QR을 매장에 보여주세요.`;
@@ -339,6 +359,20 @@ function showAccount(user) {
     ? `${user.display_name}님${user.is_admin ? " · 관리자" : ""}`
     : "";
   $("#catalog").hidden = !user?.is_admin;
+  if (user?.is_admin) {
+    loadAdminShops().catch((error) => {
+      $("#shop-message").style.color = "";
+      $("#shop-message").textContent = error.message;
+    });
+    loadAdminTirePrices().catch((error) => {
+      $("#tire-price-message").style.color = "";
+      $("#tire-price-message").textContent = error.message;
+    });
+  } else {
+    $("#shop-list").replaceChildren();
+    $("#tire-price-list").replaceChildren();
+    resetShopForm();
+  }
 }
 
 function setAuthMode(mode) {
@@ -426,6 +460,7 @@ $("#tire-product-form").addEventListener("submit", async (event) => {
       body: JSON.stringify(values),
     });
     form.reset();
+    await loadAdminTireProducts();
     $("#tire-product-message").style.color = "#62772f";
     $("#tire-product-message").textContent = `${product.brand} ${product.name} 상품을 가격 비교 목록에 등록했어요.`;
   } catch (error) {
@@ -434,12 +469,417 @@ $("#tire-product-form").addEventListener("submit", async (event) => {
   }
 });
 
+function resetShopForm() {
+  $("#shop-form").reset();
+  $("#shop-id").value = "";
+  $("#shop-rating").value = "4.8";
+  $("#shop-review-count").value = "0";
+  $("#shop-form-title").textContent = "판매점 등록";
+  $("#shop-submit-button").innerHTML = '판매점 등록 <span aria-hidden="true">↗</span>';
+  $("#shop-cancel-edit").hidden = true;
+}
+
+function startEditShop(shop) {
+  $("#shop-id").value = shop.id;
+  $("#shop-name").value = shop.name;
+  $("#shop-region").value = shop.region;
+  $("#shop-address").value = shop.address;
+  $("#shop-rating").value = String(shop.rating);
+  $("#shop-review-count").value = String(shop.review_count);
+  $("#shop-form-title").textContent = "판매점 정보 수정";
+  $("#shop-submit-button").innerHTML = '판매점 수정 저장 <span aria-hidden="true">↗</span>';
+  $("#shop-cancel-edit").hidden = false;
+  $("#shop-message").textContent = "";
+}
+
+async function loadAdminShops() {
+  const container = $("#shop-list");
+  $("#shop-count").textContent = "불러오는 중…";
+  const shops = await requestJson("/api/shops");
+  $("#shop-count").textContent = `${shops.length}개`;
+  container.replaceChildren();
+  if (!shops.length) {
+    const empty = document.createElement("p");
+    empty.className = "message";
+    empty.style.color = "var(--muted)";
+    empty.textContent = "등록된 판매점이 없습니다.";
+    container.append(empty);
+    return;
+  }
+  for (const shop of shops) {
+    const item = document.createElement("div");
+    item.className = "shop-item";
+    const info = document.createElement("div");
+    info.className = "shop-item-info";
+    const title = document.createElement("strong");
+    title.textContent = `[${shop.region}] ${shop.name} · ★ ${shop.rating.toFixed(1)} (${shop.review_count})`;
+    const addr = document.createElement("small");
+    addr.textContent = shop.address;
+    info.append(title, addr);
+    const actions = document.createElement("div");
+    actions.className = "shop-item-actions";
+    const qrLink = document.createElement("a");
+    qrLink.href = `/api/shops/${shop.id}/qr`;
+    qrLink.target = "_blank";
+    qrLink.rel = "noopener";
+    qrLink.className = "text-button";
+    qrLink.textContent = "매장 QR";
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "text-button";
+    editBtn.textContent = "수정";
+    editBtn.addEventListener("click", () => startEditShop(shop));
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "text-button shop-delete-button";
+    deleteBtn.textContent = "삭제";
+    deleteBtn.addEventListener("click", async () => {
+      $("#shop-message").textContent = "";
+      try {
+        await requestJson(`/api/shops/${shop.id}`, { method: "DELETE" });
+        if (Number($("#shop-id").value) === shop.id) resetShopForm();
+        await loadAdminShops();
+        $("#shop-message").style.color = "#62772f";
+        $("#shop-message").textContent = `${shop.name} 판매점을 삭제했어요.`;
+      } catch (error) {
+        $("#shop-message").style.color = "";
+        $("#shop-message").textContent = error.message;
+      }
+    });
+    actions.append(qrLink, editBtn, deleteBtn);
+    item.append(info, actions);
+    container.append(item);
+  }
+}
+
+$("#shop-refresh").addEventListener("click", () => {
+  $("#shop-message").textContent = "";
+  loadAdminShops().catch((error) => {
+    $("#shop-count").textContent = "";
+    $("#shop-message").style.color = "";
+    $("#shop-message").textContent = error.message;
+  });
+});
+
+$("#shop-cancel-edit").addEventListener("click", () => {
+  resetShopForm();
+  $("#shop-message").textContent = "";
+});
+
+$("#shop-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const shopId = $("#shop-id").value;
+  const payload = {
+    name: $("#shop-name").value.trim(),
+    region: $("#shop-region").value,
+    address: $("#shop-address").value.trim(),
+    rating: Number($("#shop-rating").value),
+    review_count: Number($("#shop-review-count").value),
+  };
+  $("#shop-message").textContent = "";
+  try {
+    const method = shopId ? "PUT" : "POST";
+    const endpoint = shopId ? `/api/shops/${shopId}` : "/api/shops";
+    const saved = await requestJson(endpoint, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    resetShopForm();
+    await loadAdminShops();
+    $("#shop-message").style.color = "#62772f";
+    $("#shop-message").textContent = shopId
+      ? `${saved.name} 판매점 정보를 수정했어요.`
+      : `${saved.name} 판매점을 등록했어요.`;
+  } catch (error) {
+    $("#shop-message").style.color = "";
+    $("#shop-message").textContent = error.message;
+  }
+});
+
+async function loadAdminTireProducts() {
+  const products = await requestJson("/api/tire-products");
+  const select = $("#price-product-select");
+  const currentValue = select.value;
+  select.replaceChildren(new Option("상품 선택", ""));
+  for (const product of products) {
+    select.add(new Option(`${product.brand} ${product.name}`, String(product.id)));
+  }
+  select.value = currentValue;
+}
+
+async function loadAdminTirePrices() {
+  await loadAdminTireProducts();
+  const container = $("#tire-price-list");
+  $("#tire-price-count").textContent = "불러오는 중…";
+  const prices = await requestJson("/api/tire-prices");
+  $("#tire-price-count").textContent = `${prices.length}개`;
+  container.replaceChildren();
+  if (!prices.length) {
+    const empty = document.createElement("p");
+    empty.className = "message";
+    empty.style.color = "var(--muted)";
+    empty.textContent = "등록된 사이즈별 가격이 없습니다.";
+    container.append(empty);
+    return;
+  }
+  for (const item of prices) {
+    const row = document.createElement("div");
+    row.className = "shop-item";
+    const info = document.createElement("div");
+    info.className = "shop-item-info";
+    const title = document.createElement("strong");
+    title.textContent = `${item.brand} ${item.name} · ${item.tire_size}`;
+    const detail = document.createElement("small");
+    detail.textContent = `1개 ${item.unit_price.toLocaleString("ko-KR")}원 · 2개 ${item.set2_price.toLocaleString("ko-KR")}원 · 4개 ${item.set4_price.toLocaleString("ko-KR")}원`;
+    info.append(title, detail);
+    const actions = document.createElement("div");
+    actions.className = "shop-item-actions";
+    const qrLink = document.createElement("a");
+    qrLink.href = `/api/shops/${shop.id}/qr`;
+    qrLink.target = "_blank";
+    qrLink.rel = "noopener";
+    qrLink.className = "text-button";
+    qrLink.textContent = "매장 QR";
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "text-button";
+    editBtn.textContent = "수정";
+    editBtn.addEventListener("click", () => {
+      $("#price-product-select").value = String(item.tire_product_id);
+      $("#price-tire-size").value = item.tire_size;
+      $("#price-unit").value = String(item.unit_price);
+      $("#price-set2").value = String(item.set2_price);
+      $("#price-set4").value = String(item.set4_price);
+      $("#tire-price-message").textContent = "";
+    });
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "text-button shop-delete-button";
+    deleteBtn.textContent = "삭제";
+    deleteBtn.addEventListener("click", async () => {
+      $("#tire-price-message").textContent = "";
+      try {
+        await requestJson(`/api/tire-prices/${item.id}`, { method: "DELETE" });
+        await loadAdminTirePrices();
+        $("#tire-price-message").style.color = "#62772f";
+        $("#tire-price-message").textContent = `${item.brand} ${item.name} (${item.tire_size}) 가격을 삭제했어요.`;
+      } catch (error) {
+        $("#tire-price-message").style.color = "";
+        $("#tire-price-message").textContent = error.message;
+      }
+    });
+    actions.append(qrLink, editBtn, deleteBtn);
+    row.append(info, actions);
+    container.append(row);
+  }
+}
+
+$("#price-unit").addEventListener("input", () => {
+  const unit = Number($("#price-unit").value);
+  if (!unit) return;
+  if (!$("#price-set2").dataset.manual) $("#price-set2").value = String(unit * 2);
+  if (!$("#price-set4").dataset.manual) $("#price-set4").value = String(unit * 4);
+});
+$("#price-set2").addEventListener("input", () => {
+  $("#price-set2").dataset.manual = $("#price-set2").value ? "1" : "";
+});
+$("#price-set4").addEventListener("input", () => {
+  $("#price-set4").dataset.manual = $("#price-set4").value ? "1" : "";
+});
+
+$("#tire-price-refresh").addEventListener("click", () => {
+  $("#tire-price-message").textContent = "";
+  loadAdminTirePrices().catch((error) => {
+    $("#tire-price-count").textContent = "";
+    $("#tire-price-message").style.color = "";
+    $("#tire-price-message").textContent = error.message;
+  });
+});
+
+$("#tire-price-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const payload = {
+    tire_product_id: Number($("#price-product-select").value),
+    tire_size: $("#price-tire-size").value.trim(),
+    unit_price: Number($("#price-unit").value),
+    set2_price: Number($("#price-set2").value),
+    set4_price: Number($("#price-set4").value),
+  };
+  $("#tire-price-message").textContent = "";
+  try {
+    const saved = await requestJson("/api/tire-prices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    $("#price-set2").dataset.manual = "";
+    $("#price-set4").dataset.manual = "";
+    $("#tire-price-form").reset();
+    await loadAdminTirePrices();
+    $("#tire-price-message").style.color = "#62772f";
+    $("#tire-price-message").textContent = `${saved.brand} ${saved.name} (${saved.tire_size}) 가격을 저장했어요.`;
+  } catch (error) {
+    $("#tire-price-message").style.color = "";
+    $("#tire-price-message").textContent = error.message;
+  }
+});
+
+$("#go-review-button").addEventListener("click", () => {
+  $("#review").scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+$("#review-qr-file").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  $("#review-verify-message").style.color = "";
+  $("#review-verify-message").textContent = "QR 이미지를 읽고 있어요…";
+  const body = new FormData();
+  body.append("file", file);
+  try {
+    const result = await requestJson("/api/qr/read", { method: "POST", body });
+    if (result.results?.length) {
+      $("#review-qr-code").value = result.results[0];
+      $("#review-verify-message").style.color = "#62772f";
+      $("#review-verify-message").textContent = "QR 코드를 읽었습니다. 'QR 일치 확인'을 눌러 주세요.";
+    }
+  } catch (error) {
+    $("#review-verify-message").style.color = "";
+    $("#review-verify-message").textContent = error.message;
+  } finally {
+    event.target.value = "";
+  }
+});
+
+let verifiedReviewReservationId = "";
+let verifiedReviewQrCode = "";
+
+$("#review-verify-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const reservationId = $("#review-reservation-id").value.trim();
+  const qrCode = $("#review-qr-code").value.trim();
+  $("#review-verify-message").textContent = "";
+  $("#review-submit-message").textContent = "";
+  try {
+    const result = await requestJson(`/api/reservations/${encodeURIComponent(reservationId)}/verify-qr`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ qr_code: qrCode }),
+    });
+    verifiedReviewReservationId = result.reservation_id;
+    verifiedReviewQrCode = qrCode;
+    $("#review-submit-form").hidden = false;
+    $("#review-verify-message").style.color = "#62772f";
+    $("#review-verify-message").textContent = `${result.shop_name} 방문 QR 인증이 완료됐습니다. 아래에서 평점과 후기를 작성해 주세요.`;
+  } catch (error) {
+    verifiedReviewReservationId = "";
+    verifiedReviewQrCode = "";
+    $("#review-submit-form").hidden = true;
+    $("#review-verify-message").style.color = "";
+    $("#review-verify-message").textContent = error.message;
+  }
+});
+
+$("#review-submit-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const reservationId = verifiedReviewReservationId || $("#review-reservation-id").value.trim();
+  const payload = {
+    qr_code: verifiedReviewQrCode || $("#review-qr-code").value.trim(),
+    rating: Number($("#review-rating").value),
+    comment: $("#review-comment").value.trim(),
+  };
+  $("#review-submit-message").textContent = "";
+  try {
+    const saved = await requestJson(`/api/reservations/${encodeURIComponent(reservationId)}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    $("#review-submit-form").reset();
+    $("#review-submit-message").style.color = "#62772f";
+    $("#review-submit-message").textContent = `${saved.shop_name}에 후기가 등록됐어요. (매장 평점 ★ ${saved.shop_rating.toFixed(1)} · 리뷰 ${saved.shop_review_count}개)`;
+    await loadReviews();
+    if (!$("#catalog").hidden) {
+      await loadAdminShops();
+    }
+  } catch (error) {
+    $("#review-submit-message").style.color = "";
+    $("#review-submit-message").textContent = error.message;
+  }
+});
+
+async function loadReviews() {
+  const reviews = await requestJson("/api/reviews");
+  $("#review-count").textContent = `${reviews.length}개`;
+  const container = $("#review-list");
+  container.replaceChildren();
+  if (!reviews.length) {
+    const empty = document.createElement("p");
+    empty.className = "message";
+    empty.style.color = "var(--muted)";
+    empty.textContent = "아직 등록된 방문 후기가 없습니다.";
+    container.append(empty);
+    return;
+  }
+  for (const item of reviews) {
+    const card = document.createElement("article");
+    card.className = "review-item";
+    const head = document.createElement("div");
+    head.className = "review-item-head";
+    const shop = document.createElement("strong");
+    shop.textContent = item.shop_name;
+    const stars = document.createElement("span");
+    stars.className = "review-stars";
+    stars.textContent = `${"★".repeat(item.rating)}${"☆".repeat(5 - item.rating)} (${item.rating})`;
+    head.append(shop, stars);
+    const meta = document.createElement("p");
+    meta.className = "review-item-meta";
+    meta.textContent = `${item.brand} ${item.model} · ${item.tire_name}`;
+    const comment = document.createElement("p");
+    comment.className = "review-item-comment";
+    comment.textContent = item.comment;
+    card.append(head, meta, comment);
+    container.append(card);
+  }
+}
+
+async function loadCatalogOptions() {
+  const [carBrands, tireCompanies, tireSizes] = await Promise.all([
+    requestJson("/api/car-brands"),
+    requestJson("/api/tire-companies"),
+    requestJson("/api/tire-sizes"),
+  ]);
+  $("#car-brand-list").replaceChildren(...carBrands.map((item) => new Option(item.name, item.name)));
+  $("#tire-company-list").replaceChildren(...tireCompanies.map((name) => new Option(name, name)));
+  $("#tire-size-list").replaceChildren(...tireSizes.map((item) => new Option(item.size, item.size)));
+
+  const currentFront = frontSizeSelect.value;
+  const currentRear = rearSizeSelect.value;
+  frontSizeSelect.replaceChildren(new Option("사이즈 선택", ""));
+  rearSizeSelect.replaceChildren(new Option("앞과 동일", ""));
+  for (const item of tireSizes) {
+    frontSizeSelect.add(new Option(item.size, item.size));
+    rearSizeSelect.add(new Option(item.size, item.size));
+  }
+  frontSizeSelect.value = currentFront;
+  rearSizeSelect.value = currentRear;
+}
+
 async function initializePage() {
-  const [, account] = await Promise.all([
+  const [brandsResult, accountResult, catalogResult] = await Promise.allSettled([
     loadBrands(),
     requestJson("/api/auth/me"),
+    loadCatalogOptions(),
+    loadReviews(),
   ]);
-  showAccount(account.user);
+  if (brandsResult.status === "rejected") {
+    $("#search-message").textContent = brandsResult.reason?.message || "브랜드 목록을 불러오지 못했습니다.";
+  } else if (catalogResult.status === "rejected") {
+    $("#search-message").textContent = catalogResult.reason?.message || "카탈로그 옵션을 불러오지 못했습니다.";
+  }
+  if (accountResult.status === "fulfilled") {
+    showAccount(accountResult.value.user);
+  }
 }
 
 initializePage().catch((error) => {
